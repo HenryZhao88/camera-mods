@@ -2,12 +2,10 @@ import { Container, Sprite, Texture } from 'pixi.js';
 import { DomainCore } from './domainCore';
 import { isClasped } from '../gesture/clasp';
 import { matchTwoHand } from '../gesture/customTriggers';
+import { createInkDissolveFilter, type InkDissolve } from '../fx/inkDissolve';
 import { domainSlam, domainRumbleStart, domainRumbleStop, slashTick, domainCollapse } from '../fx/sfx';
 import type { PersonSegmenter } from '../segmenter';
 import type { Effect, EffectStage, RenderContext, TwoHandTemplate } from '../types';
-
-const BLOT_COUNT = 5;
-const BLOT_DELAYS = [0, 0.08, 0.13, 0.19, 0.25]; // per-blot bleed stagger (s of progress-time)
 const SLASH_MIN_GAP = 0.12;
 const SLASH_MAX_GAP = 0.45;
 const SLASH_RIP = 0.05;   // the cut tears open along its length
@@ -53,16 +51,15 @@ export class DomainExpansion implements Effect {
   private worldVideo: HTMLVideoElement | null = null;
   private worldSprite: Sprite | null = null;
   private videoFailed = false;
-  private backdropBlotMask = new Container();
-  private backdropBlots: Sprite[] = [];
+  // ink-dissolve filters: one per group so the world and grade edges match
+  private inkBackdrop: InkDissolve | null = null;
+  private inkGrade: InkDissolve | null = null;
 
   // screen pieces
   private bleedGroup = new Container();
   private gradeRed = new Sprite(Texture.WHITE);
   private gradeDark = new Sprite(Texture.WHITE);
   private vignette: Sprite | null = null;
-  private blotMask = new Container();
-  private blots: Sprite[] = [];
   private slashLayer = new Container();
   private slashPool: Slash[] = [];
   private liveSlashes: Slash[] = [];
@@ -100,17 +97,12 @@ export class DomainExpansion implements Effect {
     stage.backdrop.addChild(this.backdropGroup);
     this.backdropGroup.visible = false;
 
-    // the whole backdrop bleeds in through its own ink mask (reality replaced,
-    // not faded) — a second blot set driven by the same progress as the grade's
-    for (let i = 0; i < BLOT_COUNT; i++) {
-      const blot = new Sprite(stage.fx.textures.inkBlots[i % stage.fx.textures.inkBlots.length]);
-      blot.anchor.set(0.5);
-      blot.visible = false;
-      this.backdropBlots.push(blot);
-      this.backdropBlotMask.addChild(blot);
-    }
-    stage.backdrop.addChild(this.backdropBlotMask);
-    this.backdropGroup.mask = this.backdropBlotMask;
+    // both the world and the grade bleed in through ink-dissolve shaders
+    // (noise + distance threshold = a wicking front with tendrils, reversed on
+    // collapse) — one filter instance per group so the edges match exactly
+    this.inkBackdrop = createInkDissolveFilter(stage.fx.textures.noise);
+    this.inkGrade = createInkDissolveFilter(stage.fx.textures.noise);
+    this.backdropGroup.filters = [this.inkBackdrop.filter];
 
     // the user's looping domain world; on error we keep the procedural fallback
     const vid = document.createElement('video');
@@ -141,17 +133,10 @@ export class DomainExpansion implements Effect {
     this.vignette.alpha = 0.75;
     this.bleedGroup.addChild(this.gradeDark, this.gradeRed, this.vignette);
 
-    for (let i = 0; i < BLOT_COUNT; i++) {
-      const blot = new Sprite(stage.fx.textures.inkBlots[i % stage.fx.textures.inkBlots.length]);
-      blot.anchor.set(0.5);
-      blot.visible = false;
-      this.blots.push(blot);
-      this.blotMask.addChild(blot);
-    }
-    this.bleedGroup.mask = this.blotMask;
+    this.bleedGroup.filters = [this.inkGrade.filter];
     this.bleedGroup.visible = false;
 
-    stage.screen.addChild(this.bleedGroup, this.blotMask, this.slashLayer);
+    stage.screen.addChild(this.bleedGroup, this.slashLayer);
     this.mounted = true;
   }
 
@@ -167,8 +152,6 @@ export class DomainExpansion implements Effect {
     if (this.mounted) {
       this.backdropGroup.visible = false;
       this.bleedGroup.visible = false;
-      for (const b of this.blots) b.visible = false;
-      for (const b of this.backdropBlots) b.visible = false;
       for (const s of this.liveSlashes) this.recycleSlash(s);
       this.liveSlashes = [];
       this.teardownCutout();
@@ -325,17 +308,19 @@ export class DomainExpansion implements Effect {
     this.backdropGroup.visible = show;
     this.bleedGroup.visible = show;
     if (!show) {
-      for (const b of this.blots) b.visible = false;
-      for (const b of this.backdropBlots) b.visible = false;
       this.teardownCutout();
       return;
     }
 
     const w = ctx.width, h = ctx.height;
 
-    // both ink-blot sets (screen grade + backdrop world) bleed with one layout
-    this.layoutBlots(this.blots, p, w, h);
-    this.layoutBlots(this.backdropBlots, p, w, h);
+    // drive both dissolve fronts from one progress/origin so the edges align
+    for (const ink of [this.inkBackdrop, this.inkGrade]) {
+      if (!ink) continue;
+      ink.setProgress(p);
+      ink.setOrigin(this.castMid.x, this.castMid.y);
+      ink.setAspect(w / h);
+    }
 
     // grade sprites fill the frame
     for (const s of [this.gradeDark, this.gradeRed]) { s.width = w; s.height = h; }
@@ -371,26 +356,6 @@ export class DomainExpansion implements Effect {
     }
 
     this.syncCutout(w, h);
-  }
-
-  // Ink blots: first at the cast midpoint, rest seeded around the frame. Each
-  // blot can cover the whole frame alone; staggered delays merge them into one.
-  private layoutBlots(blots: Sprite[], p: number, w: number, h: number): void {
-    const anchors = [
-      this.castMid,
-      { x: 0.15, y: 0.2 }, { x: 0.85, y: 0.25 }, { x: 0.2, y: 0.8 }, { x: 0.8, y: 0.75 },
-    ];
-    const fullScale = (Math.hypot(w, h) * 1.2) / 512;
-    for (let i = 0; i < BLOT_COUNT; i++) {
-      // local = clamp(p*(1 + BLOT_DELAYS[last]) - BLOT_DELAYS[i], 0, 1);
-      // at p=1 every blot reaches 1 (last: 1*1.25 - 0.25 = 1.0)
-      const local = Math.max(0, Math.min(1, (p * (1 + BLOT_DELAYS[BLOT_COUNT - 1]) - BLOT_DELAYS[i])));
-      const blot = blots[i];
-      blot.visible = local > 0.001;
-      blot.position.set(anchors[i].x * w, anchors[i].y * h);
-      blot.scale.set(local * local * fullScale); // ease-in growth
-      blot.rotation = i * 1.7 + p * 0.3;
-    }
   }
 
   // Person cutout: re-renders the user IN FRONT of the shrine, masked live.

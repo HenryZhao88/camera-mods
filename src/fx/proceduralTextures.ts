@@ -1,6 +1,5 @@
 import { Texture } from 'pixi.js';
 import { genWeb } from './webGeometry';
-import { genInkBlot } from './inkBlot';
 
 function canvasOf(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const cv = document.createElement('canvas');
@@ -99,18 +98,35 @@ export function webTexture(seed: number): Texture {
   }));
 }
 
-// 512² white ink blot with a softly blurred edge — used as an alpha mask sprite.
-export function inkBlotTexture(seed: number): Texture {
-  const SIZE = 512, C = SIZE / 2, R = SIZE * 0.48;
+// 256² fractal value noise (4 octaves of bilinear-upscaled random grids) —
+// the displacement field for the ink-dissolve shader.
+export function noiseTexture(): Texture {
+  const SIZE = 256;
   return Texture.from(canvasOf(SIZE, SIZE, c => {
-    const pts = genInkBlot(seed);
-    c.fillStyle = '#ffffff';
-    c.filter = 'blur(2px)';
-    c.beginPath();
-    c.moveTo(C + pts[0].x * R, C + pts[0].y * R);
-    for (let i = 1; i < pts.length; i++) c.lineTo(C + pts[i].x * R, C + pts[i].y * R);
-    c.closePath();
-    c.fill();
+    c.fillStyle = '#000000';
+    c.fillRect(0, 0, SIZE, SIZE);
+    c.imageSmoothingEnabled = true;
+    c.globalCompositeOperation = 'lighter';
+    let amp = 0.5;
+    for (const cells of [4, 8, 16, 32]) {
+      const small = document.createElement('canvas');
+      small.width = cells;
+      small.height = cells;
+      const sc = small.getContext('2d');
+      if (!sc) continue;
+      const img = sc.createImageData(cells, cells);
+      for (let i = 0; i < cells * cells; i++) {
+        const v = Math.floor(Math.random() * 256);
+        img.data[i * 4] = v;
+        img.data[i * 4 + 1] = v;
+        img.data[i * 4 + 2] = v;
+        img.data[i * 4 + 3] = 255;
+      }
+      sc.putImageData(img, 0, 0);
+      c.globalAlpha = amp;
+      c.drawImage(small, 0, 0, SIZE, SIZE);
+      amp /= 2;
+    }
   }));
 }
 
@@ -192,7 +208,7 @@ export interface FxTextures {
   vignette: Texture;
   shieldHex: Texture;
   webs: Texture[];     // 3 seeded web-splat variants
-  inkBlots: Texture[]; // 3 seeded ink-blot mask variants
+  noise: Texture;      // fractal value noise (ink-dissolve displacement field)
   shrine: Texture;
   slash: Texture;      // tapered dismantle-slash blade
 }
@@ -204,7 +220,7 @@ export function buildFxTextures(): FxTextures {
     vignette: vignetteTexture(),
     shieldHex: shieldHexTexture(),
     webs: [webTexture(0.17), webTexture(0.52), webTexture(0.83)],
-    inkBlots: [inkBlotTexture(0.21), inkBlotTexture(0.55), inkBlotTexture(0.88)],
+    noise: noiseTexture(),
     shrine: shrineTexture(),
     slash: slashTexture(),
   };
