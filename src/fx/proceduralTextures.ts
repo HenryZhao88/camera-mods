@@ -114,6 +114,22 @@ export function inkBlotTexture(seed: number): Texture {
   }));
 }
 
+// 512x32 tapered blade: a lens-shaped white slash narrowing to sharp points at
+// both ends — the core shape for dismantle slashes (tinted per layer).
+export function slashTexture(): Texture {
+  const W = 512, H = 32, MID = H / 2;
+  return Texture.from(canvasOf(W, H, c => {
+    c.fillStyle = '#ffffff';
+    c.filter = 'blur(1px)';
+    c.beginPath();
+    c.moveTo(2, MID);
+    c.quadraticCurveTo(W * 0.5, MID - H * 0.42, W - 2, MID);
+    c.quadraticCurveTo(W * 0.5, MID + H * 0.42, 2, MID);
+    c.closePath();
+    c.fill();
+  }));
+}
+
 // 1024² horned-shrine silhouette: stepped plinth, columns, two-tier pagoda roof
 // with upswept eaves, horn curves — black fill with a crimson rim glow.
 export function shrineTexture(): Texture {
@@ -175,9 +191,10 @@ export interface FxTextures {
   streak: Texture;
   vignette: Texture;
   shieldHex: Texture;
-  webs: Texture[]; // filled by Task 12 (webTexture); empty until then
-  inkBlots: Texture[];
+  webs: Texture[];     // 3 seeded web-splat variants
+  inkBlots: Texture[]; // 3 seeded ink-blot mask variants
   shrine: Texture;
+  slash: Texture;      // tapered dismantle-slash blade
 }
 
 export function buildFxTextures(): FxTextures {
@@ -189,5 +206,6 @@ export function buildFxTextures(): FxTextures {
     webs: [webTexture(0.17), webTexture(0.52), webTexture(0.83)],
     inkBlots: [inkBlotTexture(0.21), inkBlotTexture(0.55), inkBlotTexture(0.88)],
     shrine: shrineTexture(),
+    slash: slashTexture(),
   };
 }
