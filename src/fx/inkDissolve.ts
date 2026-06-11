@@ -69,7 +69,8 @@ void main(void)
     float m = dist + (noise - 0.47) * 0.85;
 
     // threshold sweeps past every reachable m value across progress 0..1
-    float th = mix(-0.55, 2.45, uProgress);
+    // (max ~2.49 for a corner cast + peak noise — 2.65 guarantees full cover)
+    float th = mix(-0.55, 2.65, uProgress);
 
     float a = 1.0 - smoothstep(th - 0.045, th + 0.045, m);
 
