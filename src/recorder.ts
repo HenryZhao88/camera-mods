@@ -80,7 +80,7 @@ export class RecorderWizard {
 
       this.showSaved();
       await sleep(900);
-      return flow.build(captures);
+      return this.cancelled ? null : flow.build(captures);
     } finally {
       window.removeEventListener('keydown', onKey);
       this.root.classList.add('hidden');
@@ -110,11 +110,13 @@ export class RecorderWizard {
       // capture
       this.ring.classList.remove('hidden');
       const acc = new CaptureAccumulator(stage.handsNeeded);
+      this.hands = []; // discard detections from the countdown or previous stage
       const t0 = performance.now();
       while (acc.count < FRAMES_NEEDED) {
         if (this.cancelled) return null;
         if (performance.now() - t0 > STAGE_TIMEOUT_MS) break;
         acc.add(this.hands);
+        this.hands = []; // consume each detection at most once
         this.ring.style.setProperty('--p', String((acc.count / FRAMES_NEEDED) * 100));
         await new Promise(requestAnimationFrame);
       }

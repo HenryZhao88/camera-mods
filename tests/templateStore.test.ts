@@ -4,10 +4,11 @@ import {
 } from '../src/gesture/templateStore';
 import type { GestureTemplate } from '../src/types';
 
+const points = () => Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
 const mk = (effectId: string): GestureTemplate => ({
   kind: 'hand',
   effectId,
-  landmarks: Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 })),
+  landmarks: points(),
   handedness: 'Right',
   createdAt: '2026-06-08',
 });
@@ -63,7 +64,7 @@ describe('templateStore v2', () => {
   beforeEach(() => { localStorage.removeItem(V1_KEY); localStorage.removeItem(V2_KEY); });
 
   it('migrates v1 records to kind:"hand" and removes the old key', () => {
-    const v1 = [{ effectId: 'fx', landmarks: [{ x: 0, y: 0, z: 0 }], handedness: 'Right', createdAt: 'now' }];
+    const v1 = [{ effectId: 'fx', landmarks: points(), handedness: 'Right', createdAt: 'now' }];
     localStorage.setItem(V1_KEY, JSON.stringify(v1));
     const out = loadTemplates();
     expect(out).toHaveLength(1);
@@ -73,7 +74,7 @@ describe('templateStore v2', () => {
   });
 
   it('round-trips two-hand and staged kinds', () => {
-    const lm = [{ x: 0.1, y: 0.2, z: 0 }];
+    const lm = points();
     saveTemplate({ kind: 'two-hand', effectId: 'beam', left: lm, right: lm, span: 1.4, createdAt: 'now' });
     saveTemplate({ kind: 'stages', effectId: 'gun', stages: [lm, lm], createdAt: 'now' });
     const kinds = loadTemplates().map(t => t.kind).sort();
@@ -81,7 +82,7 @@ describe('templateStore v2', () => {
   });
 
   it('one template per effectId regardless of kind', () => {
-    const lm = [{ x: 0, y: 0, z: 0 }];
+    const lm = points();
     saveTemplate({ kind: 'hand', effectId: 'fx', landmarks: lm, handedness: 'Right', createdAt: 'a' });
     saveTemplate({ kind: 'stages', effectId: 'fx', stages: [lm, lm], createdAt: 'b' });
     const all = loadTemplates().filter(t => t.effectId === 'fx');
@@ -91,8 +92,8 @@ describe('templateStore v2', () => {
 
   it('import wraps kindless entries as hand templates', () => {
     const json = JSON.stringify([
-      { effectId: 'old', landmarks: [], handedness: 'Left', createdAt: 'x' },
-      { kind: 'two-hand', effectId: 'beam', left: [], right: [], span: 1, createdAt: 'y' },
+      { effectId: 'old', landmarks: points(), handedness: 'Left', createdAt: 'x' },
+      { kind: 'two-hand', effectId: 'beam', left: points(), right: points(), span: 1, createdAt: 'y' },
     ]);
     const out = importTemplates(json);
     expect(out[0].kind).toBe('hand');
@@ -103,4 +104,11 @@ describe('templateStore v2', () => {
     const json = JSON.stringify([{ kind: 'sorcery', effectId: 'z', createdAt: 'x' }]);
     expect(() => importTemplates(json)).toThrowError(/sorcery/);
   });
+});
+
+it('rejects an incomplete backup before replacing existing gestures', () => {
+  clearTemplates();
+  saveTemplate(mk('saved'));
+  expect(() => importTemplates(JSON.stringify([mk('new'), { ...mk('invalid'), landmarks: [] }]))).toThrow();
+  expect(loadTemplates()).toEqual([mk('saved')]);
 });

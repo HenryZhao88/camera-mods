@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { GestureEngine } from '../src/gesture/gestureEngine';
 import { EffectDriver, type DriverEffect } from '../src/effects/effectDriver';
 
 function fake(id: string, mode: DriverEffect['mode']) {
@@ -40,4 +41,30 @@ describe('EffectDriver', () => {
     d.apply(['toggle'], new Set(['toggle'])); // fired again (after cooldown)
     expect(a.calls.start).toBe(2);
   });
+});
+
+it('fires a one-shot only once per held pose, even after cooldown', () => {
+  const { effect, calls } = fake('blast', 'oneshot');
+  const driver = new EffectDriver([effect]);
+  const engine = new GestureEngine([{ effectId: 'blast', test: () => true }], { repeatWhileHeld: false });
+  const hand = [{ x: 0, y: 0, z: 0 }];
+  const frame = (present: boolean, now: number) => {
+    const result = engine.update(present ? hand : null, now);
+    driver.apply(result.fired, result.active);
+  };
+  frame(true, 0);
+  frame(true, 900);
+  expect(calls.start).toBe(1);
+  frame(false, 901);
+  frame(true, 902);
+  expect(calls.start).toBe(2);
+});
+
+it('forgets a held pose silently when the compositor resets every effect', () => {
+  const { effect, calls } = fake('shield', 'hold');
+  const driver = new EffectDriver([effect]);
+  driver.apply([], new Set(['shield']));
+  driver.reset();
+  driver.apply([], new Set(['shield']));
+  expect(calls).toEqual({ start: 2, stop: 0 });
 });

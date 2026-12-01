@@ -55,7 +55,7 @@ const beam = new EnergyBeam();
 const web = new WebShot();
 const segmenter = new PersonSegmenter(camera);
 const domain = new DomainExpansion(segmenter);
-let faceReady = false;
+let faceSync = 0;
 
 // Face-tracked effects default off (a second ML model is heavy); the rest default on.
 const FACE_EFFECTS = new Set(['fire-breath', 'lightning-eyes']);
@@ -70,9 +70,10 @@ for (const [id, fx] of Object.entries(selfDriven)) fx.enabled = isEnabled(id, ef
 
 // Render order (back to front): dim darkens first, glowing effects layer on top.
 const effects: Effect[] = [dim, lightning, blast, fire, eyes, gun, shield, beam, web, domain, pinch];
-const engine = new GestureEngine([], { cooldownMs: 800, exclusive: true });
+const engine = new GestureEngine([], { cooldownMs: 800, exclusive: true, repeatWhileHeld: false });
 let compositor: PixiCompositor | null = null;
 let running = false;
+let starting = false;
 
 const recorder = new RecorderWizard();
 
@@ -230,31 +231,26 @@ async function setEffectEnabled(effectId: string, on: boolean) {
 
 // Face tracking runs only while at least one face effect is enabled.
 async function syncFaceTracking() {
-  const need = fire.enabled || eyes.enabled;
-  if (need && running) {
-    const ok = await ensureFace();
-    if (compositor) compositor.trackFace = ok;
-    if (!ok) {
-      fire.enabled = eyes.enabled = false;
-      setEnabled('fire-breath', false);
-      setEnabled('lightning-eyes', false);
-    }
-  } else if (compositor) {
-    compositor.trackFace = false;
+  const request = ++faceSync;
+  if (!running || !(fire.enabled || eyes.enabled)) {
+    if (compositor) compositor.trackFace = false;
+    if (running && stateEl.textContent === 'loading face model…') setState('live');
+    return;
   }
-}
-
-// Lazily load the face model the first time a face effect is needed.
-async function ensureFace(): Promise<boolean> {
-  if (faceReady) return true;
-  setState('loading face model…');
+  if (!faceTracker.ready) setState('loading face model…');
   try {
     await faceTracker.init();
-    faceReady = true;
-    return true;
+    if (request !== faceSync || !running) return;
+    if (compositor) compositor.trackFace = true;
+    if (stateEl.textContent === 'loading face model…') setState('live');
   } catch {
+    if (request !== faceSync || !running) return;
+    if (compositor) compositor.trackFace = false;
+    fire.enabled = eyes.enabled = false;
+    setEnabled('fire-breath', false);
+    setEnabled('lightning-eyes', false);
+    renderCards();
     setState('face model failed to load');
-    return false;
   }
 }
 
@@ -271,9 +267,7 @@ function rebuildBindings() {
         bindings.push(customBinding(def.id, t.landmarks, () => sensitivity.get(def.id) ?? DEFAULT_THRESHOLD));
       }
     } else if (choice !== 'default') {
-      // guard against a tampered/unknown stored pose falling through to a crash
-      const preset = GESTURE_PRESETS[choice] ? choice : (def.defaultGesture ?? 'open');
-      bindings.push(presetBinding(def.id, preset));
+      bindings.push(presetBinding(def.id, choice));
     }
   }
   engine.setBindings(bindings);
@@ -365,7 +359,7 @@ function renderCards() {
       select.onchange = () => {
         const val = select.value as GestureChoice;
         if (val === 'custom') {
-          recordCustom(def); // saves choice on success, reverts the select on failure
+          selectCustom(def);
         } else if (val !== 'default') {
           saveChoice(def.id, val);
           rebuildBindings();
@@ -399,7 +393,7 @@ function renderCards() {
       select.value = choice === 'custom' ? 'custom' : 'default';
       select.onchange = () => {
         if (select.value === 'custom') {
-          recordCustom(def); // saves choice on success; renderCards reverts on cancel
+          selectCustom(def);
         } else {
           saveChoice(def.id, 'default');
           pushCustomTriggers();
@@ -425,6 +419,17 @@ function renderCards() {
 }
 
 // ---- actions ----
+function selectCustom(def: CardDef) {
+  if (!hasTemplate(def.id)) {
+    void recordCustom(def);
+    return;
+  }
+  saveChoice(def.id, 'custom');
+  rebuildBindings();
+  pushCustomTriggers();
+  renderCards();
+}
+
 async function recordCustom(def: CardDef) {
   if (!running) { setState('press start first'); renderCards(); return; }
   if (recorder.isOpen) return;
@@ -437,7 +442,7 @@ async function recordCustom(def: CardDef) {
       saveTemplate(template);
       saveChoice(def.id, 'custom');
       setState('custom gesture saved ✓');
-    } else {
+    } else if (running) {
       setState('recording cancelled');
     }
   } finally {
@@ -462,6 +467,7 @@ function clearCustom(effectId: string) {
 function resetAll() {
   clearTemplates();
   localStorage.removeItem('cammods.bindings');
+  sensitivity.clear();
   rebuildBindings();
   pushCustomTriggers();
   renderCards();
@@ -470,7 +476,7 @@ function resetAll() {
 
 // Wipe everything currently drawn on screen (drawings, particles, dim, fire).
 function clearScreen() {
-  for (const e of effects) e.reset?.();
+  compositor?.resetEffects();
   setState('screen cleared');
 }
 
@@ -483,18 +489,16 @@ function doExport() {
   URL.revokeObjectURL(a.href);
 }
 
-function doImport(file: File) {
-  file.text().then(txt => {
-    try {
-      importTemplates(txt);
-      rebuildBindings();
-      pushCustomTriggers();
-      renderCards();
-      setState('gestures imported');
-    } catch (err) {
-      setState(`import failed: ${(err as Error).message}`);
-    }
-  });
+async function doImport(file: File) {
+  try {
+    importTemplates(await file.text());
+    rebuildBindings();
+    pushCustomTriggers();
+    renderCards();
+    setState('gestures imported');
+  } catch (err) {
+    setState(`import failed: ${(err as Error).message}`);
+  }
 }
 
 // ---- start / stop ----
@@ -502,6 +506,9 @@ let lastFrameTime = 0;
 let fpsAvg = 0;
 
 async function start() {
+  if (starting || running) return;
+  starting = true;
+  renderGlobals();
   try {
     setState('starting camera…');
     await camera.start();
@@ -547,26 +554,32 @@ async function start() {
     running = true;
     idle.classList.add('hidden');
     liveDot.classList.add('live');
-    renderGlobals();
 
-    syncFaceTracking(); // load face model in the background if a face effect is on
     setState('live');
+    void syncFaceTracking();
   } catch (err) {
+    stop();
     setState((err as Error).message);
+  } finally {
+    starting = false;
+    renderGlobals();
   }
 }
 
 function stop() {
+  ++faceSync;
   if (recorder.isOpen) recorder.cancel();
   compositor?.stop();
   if (compositor) compositor.trackFace = false;
   // frames stop, so self-driven effects can never reach their own teardown —
   // reset them all (kills domain rumble / beam charge / shield hum mid-sound)
-  for (const e of effects) e.reset?.();
+  compositor?.resetEffects();
   camera.stop();
   running = false;
   liveDot.classList.remove('live');
   idle.classList.remove('hidden');
+  lastFrameTime = fpsAvg = 0;
+  flashUntil.clear();
   fpsEl.textContent = '';
   handEl.textContent = '—';
   for (const el of cardEls.values()) el.classList.remove('active');
@@ -579,6 +592,7 @@ function renderGlobals() {
   globalsEl.innerHTML = '';
 
   const startBtn = button(running ? '■ Stop' : '▶ Start', () => (running ? stop() : start()));
+  startBtn.disabled = starting;
   startBtn.className = 'start';
   const startWrap = document.createElement('div');
   startWrap.className = 'start';
@@ -599,7 +613,11 @@ const fileInput = document.createElement('input');
 fileInput.type = 'file';
 fileInput.accept = 'application/json';
 fileInput.className = 'hidden';
-fileInput.onchange = () => { const f = fileInput.files?.[0]; if (f) doImport(f); };
+fileInput.onchange = () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = '';
+  if (file) void doImport(file);
+};
 document.body.append(fileInput);
 
 // live toggle for the tracking overlay (applies immediately + on next start)

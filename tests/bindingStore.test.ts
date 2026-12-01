@@ -25,3 +25,8 @@ describe('bindingStore', () => {
     expect(getChoice('lightning', 'open')).toBe('fist');
   });
 });
+
+it('falls back from an unknown persisted preset', () => {
+  localStorage.setItem('cammods.bindings', JSON.stringify({ draw: 'missing' }));
+  expect(getChoice('draw', 'pinch')).toBe('pinch');
+});

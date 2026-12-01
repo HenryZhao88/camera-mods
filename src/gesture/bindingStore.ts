@@ -1,4 +1,4 @@
-import type { GestureId } from './handGestures';
+import { GESTURE_IDS, type GestureId } from './handGestures';
 
 // Per-effect activation choice: a built-in preset (bindable effects), 'default'
 // (self-driven effects' built-in trigger), or 'custom' (recorded gesture).
@@ -24,5 +24,8 @@ export function saveChoice(effectId: string, choice: GestureChoice): void {
 }
 
 export function getChoice(effectId: string, fallback: GestureChoice): GestureChoice {
-  return loadChoices()[effectId] ?? fallback;
+  const choice = loadChoices()[effectId];
+  if (choice === 'custom') return choice;
+  if (fallback === 'default') return fallback;
+  return GESTURE_IDS.includes(choice as GestureId) ? choice : fallback;
 }

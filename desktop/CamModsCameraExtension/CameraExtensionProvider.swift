@@ -76,6 +76,7 @@ class CameraExtensionStreamSource: NSObject, CMIOExtensionStreamSource {
 class CameraExtensionDeviceSource: NSObject, CMIOExtensionDeviceSource {
     private(set) var device: CMIOExtensionDevice!
     private var _streamSource: CameraExtensionStreamSource!
+    private let streamingLock = NSLock()
     private var _streamingCounter: UInt32 = 0
     private var _timer: DispatchSourceTimer?
     private let _timerQueue = DispatchQueue(label: "timerQueue", qos: .userInteractive)
@@ -133,7 +134,10 @@ class CameraExtensionDeviceSource: NSObject, CMIOExtensionDeviceSource {
 
     func startStreaming() {
         guard let _ = _bufferPool else { return }
+        streamingLock.lock()
+        defer { streamingLock.unlock() }
         _streamingCounter += 1
+        guard _streamingCounter == 1 else { return }
         _timer = DispatchSource.makeTimerSource(flags: .strict, queue: _timerQueue)
         _timer!.schedule(deadline: .now(), repeating: Double(1 / Double(kFrameRate)), leeway: .seconds(0))
         _timer!.setEventHandler { [weak self] in self?.emitFrame() }
@@ -141,6 +145,8 @@ class CameraExtensionDeviceSource: NSObject, CMIOExtensionDeviceSource {
     }
 
     func stopStreaming() {
+        streamingLock.lock()
+        defer { streamingLock.unlock() }
         if _streamingCounter > 1 {
             _streamingCounter -= 1
         } else {

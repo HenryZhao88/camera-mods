@@ -10,9 +10,14 @@ private let hostLog = Logger(subsystem: "com.cammods.host", category: "SystemExt
 final class SystemExtensionManager: NSObject, ObservableObject, OSSystemExtensionRequestDelegate {
     @Published var status: String = "Idle"
 
+    @Published private(set) var requestPending = false
+    private var removalRequest: OSSystemExtensionRequest?
+
     private let extensionBundleID = "com.cammods.CamModsHost.CamModsCameraExtension"
 
     func install() {
+        guard !requestPending else { return }
+        requestPending = true
         status = "Requesting activation…"
         let req = OSSystemExtensionRequest.activationRequest(
             forExtensionWithIdentifier: extensionBundleID,
@@ -22,10 +27,13 @@ final class SystemExtensionManager: NSObject, ObservableObject, OSSystemExtensio
     }
 
     func uninstall() {
+        guard !requestPending else { return }
+        requestPending = true
         status = "Requesting deactivation…"
         let req = OSSystemExtensionRequest.deactivationRequest(
             forExtensionWithIdentifier: extensionBundleID,
             queue: .main)
+        removalRequest = req
         req.delegate = self
         OSSystemExtensionManager.shared.submitRequest(req)
     }
@@ -43,17 +51,22 @@ final class SystemExtensionManager: NSObject, ObservableObject, OSSystemExtensio
     }
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        let removing = request === removalRequest
+        removalRequest = nil
+        requestPending = false
         switch result {
         case .completed:
-            status = "✅ Active — pick “CamMods Camera” in Zoom."
+            status = removing ? "CamMods Camera removed." : "✅ Active — pick “CamMods Camera” in Zoom."
         case .willCompleteAfterReboot:
-            status = "Will activate after reboot."
+            status = removing ? "Removal will finish after reboot." : "Will activate after reboot."
         @unknown default:
             status = "Finished: \(result.rawValue)"
         }
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
+        removalRequest = nil
+        requestPending = false
         status = "❌ Failed: \(error.localizedDescription)"
         hostLog.error("System extension request failed: \(error.localizedDescription)")
     }

@@ -27,7 +27,11 @@ export class PinchDraw implements Effect {
   start(): void { this.drawing = true; this.current = []; this.strokes.push(this.current); }
   stop(): void { this.drawing = false; }
   isActive(): boolean { return this.strokes.length > 0; }
-  clear(): void { this.strokes = []; this.current = []; this.dirty = true; }
+  clear(): void {
+    this.current = [];
+    this.strokes = this.drawing ? [this.current] : [];
+    this.dirty = true;
+  }
   reset(): void { this.drawing = false; this.clear(); }
 
   update(_dt: number, ctx: RenderContext): void {

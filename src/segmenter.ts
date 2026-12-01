@@ -1,9 +1,8 @@
+import { WASM_BASE } from './visionRuntime';
 import { ImageSegmenter, FilesetResolver } from '@mediapipe/tasks-vision';
 import { Texture } from 'pixi.js';
 import type { Camera } from './camera';
 
-const WASM_BASE =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
 
@@ -16,7 +15,6 @@ const MASK_SIZE = 256;
 export class PersonSegmenter {
   private segmenter: ImageSegmenter | null = null;
   private initPromise: Promise<void> | null = null;
-  private failed = false;
   private running = false;
   private canvas: HTMLCanvasElement | null = null;
   private cctx: CanvasRenderingContext2D | null = null;
@@ -31,12 +29,12 @@ export class PersonSegmenter {
 
   // Lazily load the model and begin segmenting (idempotent; safe to spam).
   ensureStarted(): void {
+    if (this.running) return;
     this.running = true;
-    if (this.segmenter || this.failed || this.initPromise) return;
+    if (this.segmenter || this.initPromise) return;
     this.initPromise = this.init().catch(err => {
       console.warn('PersonSegmenter: model failed to load — shrine occlusion disabled', err);
-      this.failed = true;
-    });
+    }).finally(() => { this.initPromise = null; });
   }
 
   stop(): void { this.running = false; }

@@ -12,6 +12,8 @@ export class EffectDriver {
 
   constructor(private effects: DriverEffect[]) {}
 
+  reset(): void { this.wasActive.clear(); }
+
   apply(fired: string[], active: Set<string>): void {
     for (const e of this.effects) {
       if (e.mode === 'hold') {

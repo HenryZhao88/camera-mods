@@ -1,4 +1,4 @@
-import { Container, Sprite, Texture } from 'pixi.js';
+import { VideoSource, Container, Sprite, Texture } from 'pixi.js';
 import { DomainCore } from './domainCore';
 import { isClasped } from '../gesture/clasp';
 import { matchTwoHand } from '../gesture/customTriggers';
@@ -112,7 +112,7 @@ export class DomainExpansion implements Effect {
     vid.preload = 'auto';
     vid.addEventListener('loadeddata', () => {
       if (this.worldSprite || this.videoFailed) return;
-      this.worldSprite = new Sprite(Texture.from(vid));
+      this.worldSprite = new Sprite(new Texture({ source: new VideoSource({ resource: vid, autoPlay: false }) }));
       this.worldSprite.visible = false;
       this.backdropGroup.addChildAt(this.worldSprite, 0);
     });
@@ -374,8 +374,6 @@ export class DomainExpansion implements Effect {
       this.backdropGroup.addChild(this.cutout, this.cutoutMask);
       this.cutout.mask = this.cutoutMask;
     }
-    // re-read every frame: the compositor recreates the video texture on
-    // camera-dims changes, and a stale reference would render a destroyed texture
     this.cutout.texture = video.texture;
     this.cutout.x = w;
     this.cutout.visible = true;

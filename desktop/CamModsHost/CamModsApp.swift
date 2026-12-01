@@ -30,6 +30,7 @@ struct ContentView: View {
                     .buttonStyle(.borderedProminent)
                 Button("Remove") { sysext.uninstall() }
             }
+            .disabled(sysext.requestPending)
 
             Text(sysext.status)
                 .multilineTextAlignment(.center)

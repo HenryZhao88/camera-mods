@@ -3,13 +3,42 @@ import type { GestureTemplate } from '../types';
 const V1_KEY = 'cammods.templates';
 const KEY = 'cammods.templates.v2';
 
-const KINDS = new Set(['hand', 'two-hand', 'stages']);
+function validHand(points: unknown): boolean {
+  return Array.isArray(points) && points.length === 21 && points.every(p =>
+    p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+}
 
-// Wrap legacy kindless records; reject unknown kinds by name.
 function upgrade(entry: Record<string, unknown>): GestureTemplate {
-  if (entry.kind == null) return { kind: 'hand', ...entry } as GestureTemplate;
-  if (!KINDS.has(entry.kind as string)) throw new Error(`unknown template kind: ${String(entry.kind)}`);
-  return entry as unknown as GestureTemplate;
+  if (!entry || typeof entry !== 'object' || typeof entry.effectId !== 'string' || !entry.effectId) {
+    throw new Error('invalid gesture template');
+  }
+  const kind = entry.kind ?? 'hand';
+  let valid: boolean;
+  switch (kind) {
+    case 'hand':
+      valid = validHand(entry.landmarks);
+      break;
+    case 'two-hand':
+      valid = validHand(entry.left) && validHand(entry.right)
+        && typeof entry.span === 'number' && Number.isFinite(entry.span) && entry.span >= 0;
+      break;
+    case 'stages':
+      valid = Array.isArray(entry.stages) && entry.stages.length === 2 && entry.stages.every(validHand);
+      break;
+    default:
+      throw new Error(`unknown template kind: ${String(kind)}`);
+  }
+  if (!valid) throw new Error(`invalid gesture data for ${entry.effectId}`);
+  return { ...entry, kind } as GestureTemplate;
+}
+
+// Recover usable recordings independently when an older store contains a bad record.
+function readStored(raw: string): GestureTemplate[] {
+  const entries = JSON.parse(raw);
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap(entry => {
+    try { return [upgrade(entry)]; } catch { return []; }
+  });
 }
 
 function write(all: GestureTemplate[]): void {
@@ -20,8 +49,7 @@ export function loadTemplates(): GestureTemplate[] {
   const raw = localStorage.getItem(KEY);
   if (raw) {
     try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.map(upgrade) : [];
+      return readStored(raw);
     } catch {
       return [];
     }
@@ -30,8 +58,7 @@ export function loadTemplates(): GestureTemplate[] {
   const v1 = localStorage.getItem(V1_KEY);
   if (!v1) return [];
   try {
-    const parsed = JSON.parse(v1);
-    const migrated = Array.isArray(parsed) ? parsed.map(upgrade) : [];
+    const migrated = readStored(v1);
     write(migrated);
     localStorage.removeItem(V1_KEY);
     return migrated;

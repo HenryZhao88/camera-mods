@@ -1,10 +1,9 @@
+import { WASM_BASE } from './visionRuntime';
 import { HandLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import type { HandResult, Handedness } from './types';
 
 type WasmFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
 
-const WASM_BASE =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm';
 const MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 

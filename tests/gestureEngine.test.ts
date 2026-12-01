@@ -93,3 +93,9 @@ describe('GestureEngine (multi-hand)', () => {
     expect(e.update([], 0).active.size).toBe(0);
   });
 });
+
+it('identifies the hand that matched each binding', () => {
+  const other = anyHand.map(p => ({ ...p, x: 1 }));
+  const e = new GestureEngine([{ effectId: 'draw', test: lm => lm === other }]);
+  expect(e.update([anyHand, other], 0)).toMatchObject({ handIndices: new Map([['draw', 1]]) });
+});

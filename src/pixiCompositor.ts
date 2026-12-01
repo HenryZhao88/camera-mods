@@ -35,8 +35,6 @@ export class PixiCompositor {
   private overlayGfx = new Graphics();
   private screenLayer = new Container(); // "on the lens": splats, flashes, dim grade
   private videoSprite: Sprite | null = null;
-  private vsW = 0;
-  private vsH = 0;
 
   private shake = new ScreenShake();
   private transients!: TransientFx;
@@ -120,30 +118,38 @@ export class PixiCompositor {
     this.raf = requestAnimationFrame(loop);
   }
 
-  stop(): void { cancelAnimationFrame(this.raf); }
+  stop(): void {
+    cancelAnimationFrame(this.raf);
+    this.engine.reset();
+  }
+
+  resetEffects(): void {
+    this.driver.reset();
+    this.transients.clear();
+    this.shake.reset();
+    for (const effect of this.effects) effect.reset?.();
+  }
 
   private frame(now: number): void {
     if (!this.inited) return;
-    const dt = Math.min(0.05, (now - this.last) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - this.last) / 1000));
     this.last = now;
 
     const w = this.camera.width, h = this.camera.height;
-    if (!w || !h) return;
+    if (!w || !h || this.camera.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     if (this.app.renderer.width !== w || this.app.renderer.height !== h) {
       this.app.renderer.resize(w, h);
     }
 
-    // Lazily (re)create the mirrored video sprite; recreate if camera dims changed.
-    if (this.videoSprite && (this.vsW !== w || this.vsH !== h)) {
-      this.videoSprite.destroy({ texture: true, textureSource: true });
-      this.videoSprite = null;
-    }
+    // Keep ownership of the camera element. Destroying a Pixi VideoSource
+    // pauses and reloads that element, even when its MediaStream is still live.
     if (!this.videoSprite) {
       const tex = Texture.from(this.camera.video, true); // skipCache: fresh per stream
       this.videoSprite = new Sprite(tex);
       this.videoSprite.scale.x = -1; // mirrored selfie view
       this.world.addChildAt(this.videoSprite, 0);
-      this.vsW = w; this.vsH = h;
+    } else {
+      this.videoSprite.texture.source.resize(w, h);
     }
     this.videoSprite.x = w;
     // backstop refresh (VideoSource autoUpdate covers steady state; this helps after stream rebinds)
@@ -164,7 +170,10 @@ export class PixiCompositor {
     this.driver.apply(result.fired, result.active);
     this.hooks.onFrame?.(hand, result.fired, result.active);
 
-    for (const e of this.effects) e.update(dt, ctx);
+    for (const e of this.effects) {
+      const index = result.handIndices.get(e.id);
+      e.update(dt, index === undefined ? ctx : { ...ctx, hand: hands[index] });
+    }
 
     this.overlayGfx.clear();
     if (this.showLandmarks) {
